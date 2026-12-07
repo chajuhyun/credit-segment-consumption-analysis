@@ -1,4 +1,5 @@
-"""README 그래프 3개 생성. 그래프 1·3은 outputs/rerun_*.txt 를 읽고, 그래프 2는 노트북 출력값(업종별 고객 수)을 쓴다.
+"""README 그래프 3개 생성. 모두 outputs/rerun_*.txt (경진대회 원본 월 40만 명)를 읽는다.
+군집은 입회일자 방향을 고친 c_fix 기준.
 사용법: python reproduce/rerun.py ... 로 outputs 를 만든 뒤 python reproduce/make_charts.py"""
 import os, re, ast
 import matplotlib.pyplot as plt
@@ -30,10 +31,10 @@ def save(fig, name):
     plt.close(fig)
 
 
-# 1. 군집별 연체 회원 비율 (원본 parquet, rerun_*.txt [군집별 연체] c_orig)
+# 1. 군집별 연체 회원 비율 (rerun_*.txt [군집별 연체] c_fix)
 MONTHS = ['201807', '201808', '201812']
 months = [f'{m[:4]}.{m[4:]}' for m in MONTHS]
-dq_by_cluster = [dict_after(rerun_out(m), 'c_orig')['회원여부_연체'] for m in MONTHS]
+dq_by_cluster = [dict_after(rerun_out(m).split('[군집별 연체]')[1], 'c_fix')['회원여부_연체'] for m in MONTHS]
 hi = [d['고'] * 100 for d in dq_by_cluster]; lo = [d['저'] * 100 for d in dq_by_cluster]
 fig, ax = plt.subplots(figsize=(6, 4))
 x = range(len(months)); w = 0.36
@@ -46,11 +47,12 @@ ax.legend(frameon=False, loc='upper right')
 ax.set_title('군집별 연체 회원 비율 (원본 월 40만 명)', loc='left', fontsize=12, color=INK)
 save(fig, 'delinquency_by_cluster.png')
 
-# 2. 1순위 쇼핑 업종 비중 (노트북 70,560명, 업종별 고객 수)
-cats = ['온라인', '도소매', '마트', '슈퍼마켓', '편의점', '백화점', '쇼핑기타', '아울렛']
-hc = [11575, 6019, 3711, 1626, 796, 278, 135, 44]
-lc = [7830, 6163, 2709, 1400, 666, 209, 124, 30]
-hs = [v / sum(hc) * 100 for v in hc]; ls = [v / sum(lc) * 100 for v in lc]
+# 2. 1순위 쇼핑 업종 비중 (rerun_201807.txt [_1순위쇼핑업종, c_fix], 업종 값이 있는 고객 기준)
+blk = rerun_out('201807').split('[_1순위쇼핑업종, c_fix]')[1].split(chr(10) + '[')[0]
+chi2, V = re.search(r'chi2=([\d.]+).*?V=([\d.]+)', blk).groups()
+rows = sorted(((m[0], float(m[1]), float(m[2])) for m in re.findall(r'^(\S+)\s+([\d.]+)\s+([\d.]+)\s*$', blk, re.M)),
+              key=lambda r: -r[1])
+cats = [r[0] for r in rows]; hs = [r[1] for r in rows]; ls = [r[2] for r in rows]
 fig, ax = plt.subplots(figsize=(6, 4))
 y = range(len(cats)); h = 0.38
 for off, vals, c, lab in [(-h / 2, hs, HI, '고신용 군집'), (h / 2, ls, LO, '저신용 군집')]:
@@ -59,7 +61,7 @@ for off, vals, c, lab in [(-h / 2, hs, HI, '고신용 군집'), (h / 2, ls, LO, 
 ax.set_yticks(list(y), cats); ax.invert_yaxis(); ax.set_xlabel('비중 (%)'); ax.set_xlim(0, 55)
 ax.grid(axis='x', color='#eeeeee'); ax.set_axisbelow(True)
 ax.legend(frameon=False, loc='lower right')
-ax.set_title('1순위 쇼핑 업종 비중 (χ²=337.3, V=0.088)', loc='left', fontsize=12, color=INK)
+ax.set_title(f'1순위 쇼핑 업종 비중 (2018.07, V={float(V):.3f})', loc='left', fontsize=12, color=INK)
 save(fig, 'top1_shopping_share.png')
 
 # 3. Segment별 연체 비율 vs 쇼핑 이용금액 중앙값 (rerun_201807.txt) — 두 축 대신 두 패널

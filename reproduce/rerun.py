@@ -68,8 +68,8 @@ def d(a, b):
 
 def rb(a, b):  # Mann-Whitney에 맞는 효과크기 (rank-biserial, a가 크면 +)
     return 2 * mannwhitneyu(a, b).statistic / (len(a) * len(b)) - 1
-print('\n[Cohen d, 원래 군집]')
-for f in F:
+print('\n[Cohen d, 원래 군집]  (입회일자는 YYYYMMDD 정수라 입회경과개월수로도 함께 계산)')
+for f in F + ['입회경과개월수_신용']:
     print(f, round(d(df.loc[df.c_orig == '고', f].astype(float), df.loc[df.c_orig == '저', f].astype(float)), 3))
 
 # 실루엣: KMeans 입력과 같은 1차원 신용유사점수 기준 (표본 3,000명, 전체는 메모리 부족)
@@ -94,6 +94,9 @@ for c in ['c_orig', 'c_fix']:
 # 4. 쇼핑 업종 구성 (1~3순위, 8개 전체)
 def v(ct):
     chi2, p, dof, _ = chi2_contingency(ct); return chi2, p, dof, np.sqrt(chi2 / (ct.values.sum() * (min(ct.shape) - 1)))
+print('\n[1순위 쇼핑업종 결측률] (crosstab은 결측을 빼고 비율을 계산하므로 군집별 결측 편향 확인)')
+for c in ['c_orig', 'c_fix']:
+    print(c, df['_1순위쇼핑업종'].isna().groupby(df[c]).mean().round(4).to_dict())
 for c in ['c_orig', 'c_fix']:
     for r in ['_1순위쇼핑업종', '_2순위쇼핑업종', '_3순위쇼핑업종']:
         ct = pd.crosstab(df[r], df[c]); chi2, p, dof, vv = v(ct)
@@ -127,4 +130,22 @@ print('[쇼핑총액, c_only] 고 평균/중앙', round(a.mean()), a.median(), '
       'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3), 'rank-biserial', round(rb(a, b), 3))
 ct = pd.crosstab(df['_1순위쇼핑업종'], df['c_only']); chi2, p, dof, vv = v(ct)
 print(f'[_1순위쇼핑업종, c_only] chi2={chi2:.1f} p={p:.2e} V={vv:.3f}')
+print((ct / ct.sum() * 100).round(1))
+
+# 8. 스케일링 민감도: 금액 변수가 크게 치우쳐 MinMax에서는 월상환론 한도가 점수를 좌우함.
+#    log1p 변환 뒤 같은 가중치로 다시 군집(c_log)을 만들어 결론이 유지되는지 본다. (음수 금액은 0으로 자름)
+x = df[list(W) + ['입회경과개월수_신용']].astype(float).fillna(0).clip(lower=0)
+s = pd.DataFrame(MinMaxScaler().fit_transform(np.log1p(x)), columns=x.columns)
+score = sum(w * s[k] for k, w in W.items()) + 0.1 * s['입회경과개월수_신용']
+lab = KMeans(n_clusters=2, random_state=42, n_init=10).fit_predict(score.to_frame())
+df['c_log'] = np.where(lab == pd.Series(score.values).groupby(lab).mean().idxmax(), '고', '저')
+print('\n[스케일링 민감도: log1p 후 군집 c_log]')
+print('크기', df['c_log'].value_counts().to_dict(), 'c_fix와 일치율', round((df['c_log'] == df['c_fix']).mean(), 4))
+print('저군집 중 월상환론 0 비율', round((df.loc[df.c_log == '저', '월상환론한도금액'] == 0).mean(), 4),
+      '/ 고군집 중 Segment E 비율', round((df.loc[df.c_log == '고', 'Segment'] == 'E').mean(), 4))
+print('연체', df.groupby('c_log')['회원여부_연체'].mean().round(4).to_dict())
+a, b = df.loc[df.c_log == '고', '쇼핑총액'], df.loc[df.c_log == '저', '쇼핑총액']
+print('[쇼핑총액, c_log] 고 중앙', a.median(), '저', b.median(), 'rank-biserial', round(rb(a, b), 3))
+ct = pd.crosstab(df['_1순위쇼핑업종'], df['c_log']); chi2, p, dof, vv = v(ct)
+print(f'[_1순위쇼핑업종, c_log] chi2={chi2:.1f} p={p:.2e} V={vv:.3f}')
 print((ct / ct.sum() * 100).round(1))

@@ -1,6 +1,7 @@
 """누수 컬럼을 뺀 상태로 LightGBM 중요도: 원본 vs SMOTE 비교 + Segment 프로파일(히트맵용) 재계산.
 메모리(여유 ~1GB) 때문에: 2018.07에서 Segment 비율대로 70,560명 표본, float32, SMOTE는 원본 중요도 상위 100개 변수로.
-한계: B는 표본에 4명뿐이라 SMOTE(k_neighbors=2)가 극소수 점으로 합성하고, SMOTE 직전 결측은 0으로 채웠다.
+8:2 층화 분할 후 학습 세트에만 SMOTE를 적용하고, 평가 세트 macro-F1로 원본과 비교한다. 결측은 학습 세트 중앙값으로 채운다.
+한계: B는 표본에 4명(학습 3명·평가 1명)뿐이라 SMOTE(k_neighbors=2)가 극소수 점으로 합성하고, B의 F1은 평가 1명으로 정해진다.
 사용법: python smote_rerun.py <train 폴더> [YYYYMM, 기본 201807]"""
 import sys, glob, os
 import numpy as np, pandas as pd, pyarrow.dataset as ds, pyarrow.parquet as pq
@@ -37,7 +38,7 @@ del df
 import gc
 X = pd.get_dummies(X, dtype='float32')
 cols = list(X.columns)
-X = X.to_numpy(dtype="float32")  # NaN은 LightGBM이 처리, SMOTE 직전 100개 열에서만 0으로 채움
+X = X.to_numpy(dtype="float32")  # NaN은 LightGBM이 처리, SMOTE 직전 100개 열에서만 학습 세트 중앙값으로 채움
 gc.collect()
 print('X', X.shape)
 
@@ -55,14 +56,32 @@ print('누수 컬럼 in top20:', leak)
 K = 100
 top = list(orig.head(K).index); top4 = top[:4]
 pos = [cols.index(c) for c in top]
-Xs = np.nan_to_num(np.ascontiguousarray(X[:, pos]), copy=False); del X; gc.collect()
+Xs = np.ascontiguousarray(X[:, pos]); del X; gc.collect()
 P = pd.DataFrame(Xs[:, :4], columns=top4)
-orig100 = imp(Xs, y, top)
-Xr, yr = SMOTE(random_state=42, k_neighbors=2).fit_resample(Xs, y)
+
+# 학습/평가 8:2 층화 분할 → SMOTE는 학습 세트에만 적용, 평가 세트 macro-F1로 성능 비교
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import f1_score
+tr, te = train_test_split(np.arange(len(y)), test_size=0.2, stratify=y, random_state=42)
+med = np.nan_to_num(np.nanmedian(Xs[tr], axis=0))  # 결측은 학습 세트 중앙값으로 (0 일괄 대치 대신)
+Xs = np.where(np.isnan(Xs), med, Xs).astype('float32')
+Xtr, ytr, Xte, yte = Xs[tr], y[tr], Xs[te], y[te]
+print('\n학습', np.bincount(ytr), '평가', np.bincount(yte))
+
+def fit_eval(Xm, ym):
+    m = lgb.LGBMClassifier(verbose=-1, random_state=42, max_bin=63, force_col_wise=True).fit(Xm, ym)
+    r = pd.Series(m.booster_.feature_importance('split'), index=top).sort_values(ascending=False)
+    p = m.predict(Xte)
+    f = f1_score(yte, p, average='macro'), f1_score(yte, p, average=None, labels=range(5))
+    del m; gc.collect(); return r, f
+
+orig100, f_o = fit_eval(Xtr, ytr)
+Xr, yr = SMOTE(random_state=42, k_neighbors=2).fit_resample(Xtr, ytr)
 Xr = Xr.astype('float32', copy=False)
-print('\nSMOTE 후', np.bincount(yr))
-del Xs; gc.collect()
-sm = imp(Xr, yr, top)
+print('SMOTE 후 학습', np.bincount(yr))
+sm, f_s = fit_eval(Xr, yr); del Xr; gc.collect()
+print(f'\n[평가 세트 macro-F1] 원본 {f_o[0]:.4f} / SMOTE {f_s[0]:.4f}')
+print('클래스별 F1 A~E 원본', np.round(f_o[1], 3), '/ SMOTE', np.round(f_s[1], 3))
 print(f'\n[원본, 상위 {K}개 변수] 상위 20'); print(orig100.head(20).to_string())
 print(f'\n[SMOTE, 상위 {K}개 변수] 상위 20'); print(sm.head(20).to_string())
 a, b = set(orig100.head(20).index), set(sm.head(20).index)
