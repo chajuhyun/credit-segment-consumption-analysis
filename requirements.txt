@@ -1,0 +1,8 @@
+﻿pandas>=2.0
+numpy
+pyarrow
+scikit-learn
+scipy
+lightgbm
+imbalanced-learn
+matplotlib

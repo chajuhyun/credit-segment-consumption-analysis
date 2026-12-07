@@ -1,0 +1,7 @@
+﻿# 경진대회 원본 데이터는 올리지 않음 (README의 데이터 안내 참고)
+data/
+*.parquet
+*.csv
+!reproduce/outputs/*.csv
+__pycache__/
+.ipynb_checkpoints/
