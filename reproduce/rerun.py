@@ -65,6 +65,9 @@ print('\n[군집 평균, 원래]'); print(df.groupby('c_orig')[F].mean().round(0
 def d(a, b):
     sp = np.sqrt(((len(a) - 1) * a.var() + (len(b) - 1) * b.var()) / (len(a) + len(b) - 2))
     return (a.mean() - b.mean()) / sp
+
+def rb(a, b):  # Mann-Whitney에 맞는 효과크기 (rank-biserial, a가 크면 +)
+    return 2 * mannwhitneyu(a, b).statistic / (len(a) * len(b)) - 1
 print('\n[Cohen d, 원래 군집]')
 for f in F:
     print(f, round(d(df.loc[df.c_orig == '고', f].astype(float), df.loc[df.c_orig == '저', f].astype(float)), 3))
@@ -72,6 +75,8 @@ for f in F:
 # 실루엣: KMeans 입력과 같은 1차원 신용유사점수 기준 (표본 3,000명, 전체는 메모리 부족)
 rng = np.random.RandomState(0); idx = rng.choice(N, 3000, replace=False)
 print('\nsilhouette 원래(1차원 점수 기준)', round(silhouette_score(df['score_orig'].values[idx].reshape(-1, 1), df['c_orig'].values[idx]), 3))
+X5 = MinMaxScaler().fit_transform(df[F].astype(float).fillna(0).values[idx])
+print('silhouette 원래(입력 변수 5개 MinMax 공간 기준)', round(silhouette_score(X5, df['c_orig'].values[idx]), 3))
 
 # 월상환론 단독 군집과 일치율
 m = df['월상환론한도금액'].astype(float).fillna(0).values.reshape(-1, 1)
@@ -101,7 +106,7 @@ df['쇼핑총액'] = df[shop].sum(axis=1)
 for c in ['c_orig', 'c_fix']:
     a, b = df.loc[df[c] == '고', '쇼핑총액'], df.loc[df[c] == '저', '쇼핑총액']
     print(f'\n[쇼핑총액, {c}] 고 평균/중앙', round(a.mean()), a.median(), '저', round(b.mean()), b.median(),
-          'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3))
+          'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3), 'rank-biserial', round(rb(a, b), 3))
 rank = df['Segment'].map({'A': 5, 'B': 4, 'C': 3, 'D': 2, 'E': 1})
 print('Segment별 쇼핑총액 중앙값', df.groupby('Segment')['쇼핑총액'].median().to_dict())
 print('Spearman(Segment 서열, 쇼핑총액)', spearmanr(rank, df['쇼핑총액']))
@@ -111,3 +116,15 @@ for c in ['c_orig', 'c_fix']:
     a, b = df.loc[df[c] == '고', '컨택건수_이용유도_TM_R6M'], df.loc[df[c] == '저', '컨택건수_이용유도_TM_R6M']
     print(f'\n[TM, {c}] 고', round(a.mean(), 3), a.median(), '저', round(b.mean(), 3), b.median(), 'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3))
 print('Segment별 TM 평균', df.groupby('Segment')['컨택건수_이용유도_TM_R6M'].mean().round(3).to_dict())
+
+# 7. 순환성 점검: 군집 점수의 60%가 소비 금액이라 "쇼핑을 더 많이 한다"가 당연할 수 있음.
+#    소비 변수가 없는 '월상환론 한도 단독' 군집(only)으로 연체·쇼핑을 다시 비교한다.
+df['c_only'] = only
+print('\n[순환성 점검: 월상환론 한도 단독 군집]')
+print('연체', df.groupby('c_only')['회원여부_연체'].mean().round(4).to_dict())
+a, b = df.loc[df.c_only == '고', '쇼핑총액'], df.loc[df.c_only == '저', '쇼핑총액']
+print('[쇼핑총액, c_only] 고 평균/중앙', round(a.mean()), a.median(), '저', round(b.mean()), b.median(),
+      'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3), 'rank-biserial', round(rb(a, b), 3))
+ct = pd.crosstab(df['_1순위쇼핑업종'], df['c_only']); chi2, p, dof, vv = v(ct)
+print(f'[_1순위쇼핑업종, c_only] chi2={chi2:.1f} p={p:.2e} V={vv:.3f}')
+print((ct / ct.sum() * 100).round(1))
