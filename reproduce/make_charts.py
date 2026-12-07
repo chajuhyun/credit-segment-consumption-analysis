@@ -1,13 +1,28 @@
-"""README 그래프 3개 생성. 수치는 outputs/rerun_*.txt 와 노트북 출력값에서 옮김."""
-import os
+"""README 그래프 3개 생성. 그래프 1·3은 outputs/rerun_*.txt 를 읽고, 그래프 2는 노트북 출력값(업종별 고객 수)을 쓴다.
+사용법: python reproduce/rerun.py ... 로 outputs 를 만든 뒤 python reproduce/make_charts.py"""
+import os, re, ast
 import matplotlib.pyplot as plt
 
-plt.rcParams.update({'font.family': 'Malgun Gothic', 'axes.unicode_minus': False,
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def rerun_out(month):
+    return open(os.path.join(HERE, 'outputs', f'rerun_{month}.txt'), encoding='utf-8-sig').read()
+
+
+def dict_after(text, label):  # "label {...}" 한 줄의 딕셔너리
+    return ast.literal_eval(re.search(rf'^{re.escape(label)} (\{{.*\}})\s*$', text, re.M).group(1))
+
+
+from matplotlib import font_manager
+_have = {f.name for f in font_manager.fontManager.ttflist}
+KFONT = next((f for f in ['Malgun Gothic', 'AppleGothic', 'NanumGothic'] if f in _have), 'DejaVu Sans')  # OS별 한글 글꼴
+plt.rcParams.update({'font.family': KFONT, 'axes.unicode_minus': False,
                      'axes.spines.top': False, 'axes.spines.right': False,
                      'axes.edgecolor': '#999999', 'text.color': '#191919',
                      'axes.labelcolor': '#666666', 'xtick.color': '#666666', 'ytick.color': '#666666'})
 HI, LO, INK = '#257de0', '#f47230', '#191919'
-OUT = os.path.join(os.path.dirname(__file__), '..', 'assets')
+OUT = os.path.join(HERE, '..', 'assets')
 
 
 def save(fig, name):
@@ -16,8 +31,10 @@ def save(fig, name):
 
 
 # 1. 군집별 연체 회원 비율 (원본 parquet, rerun_*.txt [군집별 연체] c_orig)
-months = ['2018.07', '2018.08', '2018.12']
-hi, lo = [0.66, 0.47, 0.41], [3.44, 3.01, 3.07]
+MONTHS = ['201807', '201808', '201812']
+months = [f'{m[:4]}.{m[4:]}' for m in MONTHS]
+dq_by_cluster = [dict_after(rerun_out(m), 'c_orig')['회원여부_연체'] for m in MONTHS]
+hi = [d['고'] * 100 for d in dq_by_cluster]; lo = [d['저'] * 100 for d in dq_by_cluster]
 fig, ax = plt.subplots(figsize=(6, 4))
 x = range(len(months)); w = 0.36
 for off, vals, c, lab in [(-w / 2, hi, HI, '고신용 군집'), (w / 2, lo, LO, '저신용 군집')]:
@@ -47,8 +64,12 @@ save(fig, 'top1_shopping_share.png')
 
 # 3. Segment별 연체 비율 vs 쇼핑 이용금액 중앙값 (rerun_201807.txt) — 두 축 대신 두 패널
 seg = ['A', 'B', 'C', 'D', 'E']
-dq = [1.85, 4.17, 2.89, 3.05, 1.85]
-shop = [16867, 20829, 7874, 5128, 809]
+t = rerun_out('201807')
+block = t.split('[Segment별 연체]')[1]
+dq = [float(re.search(rf'^{s}\s+([\d.]+)', block, re.M).group(1)) * 100 for s in seg]
+dq = [round(v, 2) for v in dq]  # 0.0185*100 = 1.8499.. 부동소수 오차 보정 (1.85 → 1.9%)
+med = dict_after(t, 'Segment별 쇼핑총액 중앙값')
+shop = [int(med[s]) for s in seg]
 fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.8))
 b = a1.bar(seg, dq, 0.6, color=LO)
 a1.bar_label(b, fmt='%.1f%%', padding=3, fontsize=9, color=INK)

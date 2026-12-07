@@ -6,3 +6,4 @@ scipy
 lightgbm
 imbalanced-learn
 matplotlib
+# 노트북(notebooks/)까지 다시 돌릴 때만: catboost, xgboost

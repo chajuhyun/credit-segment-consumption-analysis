@@ -1,4 +1,6 @@
-"""원본 parquet(2018.12, 40만 명)로 블루문 프로젝트 파이프라인 재실행 + 미실행 항목 확인."""
+"""원본 parquet 한 달치(40만 명)로 발표 당시 파이프라인 재실행 + 당시 확인하지 않은 항목 점검.
+사용법: python rerun.py <train 폴더> <YYYYMM>
+쇼핑·TM 비교는 원래 군집(c_orig)과 입회일자 방향을 고친 군집(c_fix) 둘 다 출력한다."""
 import sys, glob
 import numpy as np, pandas as pd
 from scipy.stats import chi2_contingency, mannwhitneyu, spearmanr
@@ -6,8 +8,7 @@ from sklearn.preprocessing import MinMaxScaler
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
 
-root = sys.argv[1]
-month = sys.argv[2] if len(sys.argv) > 2 else '201812'
+root, month = sys.argv[1], sys.argv[2]
 cols = {
     '1.': ['ID', 'Segment', '입회일자_신용', '입회경과개월수_신용', '회원여부_연체'],
     '2.': ['ID', '월상환론한도금액'],
@@ -68,9 +69,9 @@ print('\n[Cohen d, 원래 군집]')
 for f in F:
     print(f, round(d(df.loc[df.c_orig == '고', f].astype(float), df.loc[df.c_orig == '저', f].astype(float)), 3))
 
-# 실루엣 (표본 3,000명: 전체로 계산하면 메모리 부족)
+# 실루엣: KMeans 입력과 같은 1차원 신용유사점수 기준 (표본 3,000명, 전체는 메모리 부족)
 rng = np.random.RandomState(0); idx = rng.choice(N, 3000, replace=False)
-print('\nsilhouette 원래', round(silhouette_score(df['score_orig'].values[idx].reshape(-1, 1), df['c_orig'].values[idx]), 3))
+print('\nsilhouette 원래(1차원 점수 기준)', round(silhouette_score(df['score_orig'].values[idx].reshape(-1, 1), df['c_orig'].values[idx]), 3))
 
 # 월상환론 단독 군집과 일치율
 m = df['월상환론한도금액'].astype(float).fillna(0).values.reshape(-1, 1)
@@ -88,22 +89,25 @@ for c in ['c_orig', 'c_fix']:
 # 4. 쇼핑 업종 구성 (1~3순위, 8개 전체)
 def v(ct):
     chi2, p, dof, _ = chi2_contingency(ct); return chi2, p, dof, np.sqrt(chi2 / (ct.values.sum() * (min(ct.shape) - 1)))
-for r in ['_1순위쇼핑업종', '_2순위쇼핑업종', '_3순위쇼핑업종']:
-    ct = pd.crosstab(df[r], df['c_orig']); chi2, p, dof, vv = v(ct)
-    print(f'\n[{r}] chi2={chi2:.1f} p={p:.2e} dof={dof} V={vv:.3f}')
-    print((ct / ct.sum() * 100).round(1))
+for c in ['c_orig', 'c_fix']:
+    for r in ['_1순위쇼핑업종', '_2순위쇼핑업종', '_3순위쇼핑업종']:
+        ct = pd.crosstab(df[r], df[c]); chi2, p, dof, vv = v(ct)
+        print(f'\n[{r}, {c}] chi2={chi2:.1f} p={p:.2e} dof={dof} V={vv:.3f}')
+        print((ct / ct.sum() * 100).round(1))
 
 # 5. 쇼핑 '양' 검정
 shop = [c for c in df.columns if c.startswith('쇼핑_')]
 df['쇼핑총액'] = df[shop].sum(axis=1)
-a, b = df.loc[df.c_orig == '고', '쇼핑총액'], df.loc[df.c_orig == '저', '쇼핑총액']
-print('\n[쇼핑총액] 고 평균/중앙', round(a.mean()), a.median(), '저', round(b.mean()), b.median(),
-      'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3))
+for c in ['c_orig', 'c_fix']:
+    a, b = df.loc[df[c] == '고', '쇼핑총액'], df.loc[df[c] == '저', '쇼핑총액']
+    print(f'\n[쇼핑총액, {c}] 고 평균/중앙', round(a.mean()), a.median(), '저', round(b.mean()), b.median(),
+          'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3))
 rank = df['Segment'].map({'A': 5, 'B': 4, 'C': 3, 'D': 2, 'E': 1})
 print('Segment별 쇼핑총액 중앙값', df.groupby('Segment')['쇼핑총액'].median().to_dict())
 print('Spearman(Segment 서열, 쇼핑총액)', spearmanr(rank, df['쇼핑총액']))
 
 # 6. TM
-a, b = df.loc[df.c_orig == '고', '컨택건수_이용유도_TM_R6M'], df.loc[df.c_orig == '저', '컨택건수_이용유도_TM_R6M']
-print('\n[TM] 고', round(a.mean(), 3), a.median(), '저', round(b.mean(), 3), b.median(), 'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3))
+for c in ['c_orig', 'c_fix']:
+    a, b = df.loc[df[c] == '고', '컨택건수_이용유도_TM_R6M'], df.loc[df[c] == '저', '컨택건수_이용유도_TM_R6M']
+    print(f'\n[TM, {c}] 고', round(a.mean(), 3), a.median(), '저', round(b.mean(), 3), b.median(), 'MWU p', mannwhitneyu(a, b).pvalue, 'd', round(d(a, b), 3))
 print('Segment별 TM 평균', df.groupby('Segment')['컨택건수_이용유도_TM_R6M'].mean().round(3).to_dict())
