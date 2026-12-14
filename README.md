@@ -214,3 +214,10 @@ python reproduce/make_charts.py      # outputs/rerun_*.txt 를 읽어 assets/ �
 - 메모리(여유 약 1GB) 때문에 실루엣 계수는 표본 3,000명, SMOTE 비교는 2018.07에서 Segment 비율대로 뽑은 70,560명으로 계산했습니다.
 - CatBoost 대신 LightGBM으로 누수 재실험을 했습니다. 노트북까지 다시 돌리려면 `pip install catboost xgboost`가 추가로 필요합니다.
 - 노트북의 그래프는 Colab에 한글 폰트를 설정하지 않아 일부 글자가 □로 보입니다.
+
+## 📄 자료
+
+| 파일 | 내용 |
+|---|---|
+| [발표자료_신용등급과_소비경향.pdf](docs/발표자료_신용등급과_소비경향.pdf) | 발표 자료 |
+| [코드_분석설명.pdf](docs/코드_분석설명.pdf) | 코드와 분석 과정을 단계별로 설명한 문서 |
